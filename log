@@ -1,0 +1,119 @@
+Trong script hiện tại, bạn đã có đoạn lấy danh sách phần mềm từ Registry để kiểm tra phiên bản Apex One và ISMS. Tuy nhiên, chưa đưa toàn bộ danh sách phần mềm vào Excel.&#x20;
+
+Văn bản đã dán (1)(3).txt
+
+
+
+Tôi sẽ bổ sung chức năng **App Installed** để lấy tất cả ứng dụng xuất hiện trong Control Panel → Programs and Features.
+
+## **1. Bổ sung hàm lấy danh sách ứng dụng**
+
+Tìm đoạn:
+
+```powershell
+$Apps = foreach ($Path in $RegPaths) {
+    Get-ItemProperty $Path -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName }
+}
+```
+
+Thay bằng đoạn sau:
+
+```powershell
+# ============================================================
+# INSTALLED APPLICATIONS
+# Get all applications displayed in Control Panel
+# ============================================================
+
+$Apps = foreach ($Path in $RegPaths) {
+
+    Get-ItemProperty $Path -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.DisplayName -and
+            $_.SystemComponent -ne 1 -and
+            $_.NoDisplay -ne 1 -and
+            -not $_.ParentKeyName
+        } |
+        ForEach-Object {
+
+            [PSCustomObject]@{
+                Name    = ([string]$_.DisplayName).Trim()
+                Version = ([string]$_.DisplayVersion).Trim()
+                Publisher = ([string]$_.Publisher).Trim()
+            }
+        }
+}
+
+# Remove duplicate applications
+$Apps = @(
+    $Apps |
+        Sort-Object Name, Version -Unique
+)
+
+# Build installed application list
+$AppInstalled = (
+    $Apps | ForEach-Object {
+
+        if ($_.Version) {
+            "$($_.Name) ($($_.Version))"
+        }
+        else {
+            $_.Name
+        }
+
+    }
+) -join "; "
+
+Write-Host "Installed applications: $($Apps.Count)" -ForegroundColor Green
+```
+
+## **2. Thêm cột vào ComputerInfo**
+
+Tìm đoạn `$Row = [ordered]@{` và thêm:
+
+```powershell
+app installed = Get-Value $AppInstalled "N/A"
+```
+
+Tuy nhiên, để tránh vấn đề cú pháp với tên cột có khoảng trắng, hãy sử dụng cú pháp này:
+
+```powershell
+'app installed' = Get-Value $AppInstalled "N/A"
+```
+
+Ví dụ vị trí:
+
+```powershell
+    appversion       = Get-Value $AppVersion
+    'app installed'  = Get-Value $AppInstalled "N/A"
+    sitename         = $SiteName
+    wirelessname     = Get-Value $WirelessInfo
+```
+
+## **3. Kết quả Excel**
+
+[Installed Software Report](https://images.openai.com/static-rsc-4/B5fXaJA5mUa7whgWpUEIRvv_gNQ0EUk6-mTcH2shuKhgehAEKGAccR4wH-a3h6Te3XXiwilUGPWUVbUCPpUU3xkCVPuLG2igzIQousPgZJsAJk3JDks7zUxDk3G2-txsg4fXu2WXJiEI0fquY_3IyyGbGNoEX7iZ0ZI7yqDx_3o?purpose=inline)
+
+[centrel-solutions.com](https://www.centrel-solutions.com/xia-configuration/server/features/windows-machine-software-installation-report?utm_source=chatgpt.com)
+
+Sheet `ComputerInfo` sẽ có thêm cột:
+
+| computername | app installed                                                 |
+| ------------ | ------------------------------------------------------------- |
+| WVN-PC001    | Google Chrome (120.0); Microsoft Office (2021); 7-Zip (24.09) |
+| WVN-PC002    | Microsoft Edge (130.0); Adobe Acrobat (2024); Notepad++ (8.7) |
+
+Danh sách được nối bằng dấu `; ` trong cùng một ô.
+
+## **4. Phạm vi thu thập**
+
+- Phần mềm cài đặt cho toàn máy (HKLM).
+- Phần mềm 32-bit và 64-bit.
+- Phần mềm cài đặt cho tài khoản Windows hiện tại (HKCU).
+- Lấy tên ứng dụng và phiên bản.
+- Loại bỏ các mục trùng tên và phiên bản.
+- Không yêu cầu quyền Administrator để đọc các Registry key mà tài khoản hiện tại được phép truy cập.
+
+**Lưu ý:** Một số ứng dụng portable hoặc ứng dụng không đăng ký vào Uninstall Registry sẽ không xuất hiện. Đây là danh sách phần mềm được Windows đăng ký trong khu vực Programs and Features, không phải danh sách toàn bộ file EXE trên máy.
+
+Với cấu trúc này, bạn có thể tiếp tục sử dụng cơ chế ghi Excel hiện tại. `Add-ExcelRows` sẽ tự động tạo cột `app installed` nếu workbook chưa có cột đó.
